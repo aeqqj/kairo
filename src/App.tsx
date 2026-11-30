@@ -1,23 +1,134 @@
 import { animated, useReducedMotion, useSpring } from '@react-spring/web'
-import { Sparkles } from 'lucide-react'
+import { type ReactNode, useEffect, useRef } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { AuthProvider } from './features/account/api'
+import { SessionControl } from './features/account/components/SessionControl'
+import { ForgotPasswordPage } from './features/account/ForgotPasswordPage'
+import { ResetPasswordPage } from './features/account/ResetPasswordPage'
+import { SignInPage } from './features/account/SignInPage'
+import { SignUpPage } from './features/account/SignUpPage'
+import { ComparePage } from './features/compare/ComparePage'
+import { HistoryPage } from './features/history/HistoryPage'
+import { SimulatorPage } from './features/simulator/SimulatorPage'
+import { PageShell } from './shared/components/PageShell'
 
-export default function App() {
-  const reducedMotion = useReducedMotion()
-  const entrance = useSpring({
-    from: { opacity: 0, y: 8 },
-    to: { opacity: 1, y: 0 },
-    immediate: reducedMotion ?? window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+function LearnPlaceholder() {
+  return (
+    <main className="mx-auto max-w-3xl py-10 font-mono text-ink">
+      <section className="border border-line bg-paper p-6 sm:p-8">
+        <h1 className="text-3xl leading-none font-bold tracking-tight uppercase sm:text-4xl">
+          Learn
+        </h1>
+        <p className="mt-4 text-[15px] text-muted">Work in progress.</p>
+      </section>
+    </main>
+  )
+}
+
+function PageTransition({ animate, children }: { animate: boolean; children: ReactNode }) {
+  const springReduced = useReducedMotion()
+  const prefersReduced =
+    springReduced ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+
+  const style = useSpring({
+    from: animate ? { opacity: 0 } : { opacity: 1 },
+    to: { opacity: 1 },
+    config: { duration: 150 },
+    immediate: Boolean(prefersReduced) || !animate,
   })
 
+  return <animated.div style={style}>{children}</animated.div>
+}
+
+function AppRoutes() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const prevPathRef = useRef<string | null>(null)
+
+  const hasPrevious = prevPathRef.current !== null && prevPathRef.current !== location.pathname
+
+  useEffect(() => {
+    prevPathRef.current = location.pathname
+  }, [location.pathname])
+
   return (
-    <main className="grid min-h-screen place-items-center p-6">
-      <animated.h1
-        className="flex items-center gap-3 text-4xl font-bold"
-        style={entrance}
-      >
-        <Sparkles aria-hidden="true" />
-        Kairo
-      </animated.h1>
-    </main>
+    <PageShell sessionControl={<SessionControl onSignInClick={() => navigate('/sign-in')} />}>
+      <PageTransition key={location.pathname} animate={hasPrevious}>
+        <Routes location={location}>
+        <Route path="/" element={<SimulatorPage />} />
+        <Route path="/compare" element={<ComparePage />} />
+        <Route path="/learn" element={<LearnPlaceholder />} />
+        <Route path="/learn/*" element={<LearnPlaceholder />} />
+        <Route
+          path="/history"
+          element={
+            <HistoryPage
+              onSignIn={() => navigate('/sign-in')}
+              onOpenSnapshot={(savedRun) => navigate('/', { state: { savedRun } })}
+            />
+          }
+        />
+        <Route
+          path="/sign-in"
+          element={
+            <SignInPage
+              onSuccess={(resumed) =>
+                navigate(resumed?.type === 'open-history' ? '/history' : '/')
+              }
+              onCancel={() => navigate('/')}
+              onForgotPassword={() => navigate('/forgot-password')}
+              onCreateAccount={() => navigate('/sign-up')}
+            />
+          }
+        />
+        <Route
+          path="/sign-up"
+          element={
+            <SignUpPage
+              onSuccess={(resumed) =>
+                navigate(resumed?.type === 'open-history' ? '/history' : '/')
+              }
+              onCancel={() => navigate('/')}
+              onSignIn={() => navigate('/sign-in')}
+            />
+          }
+        />
+        <Route
+          path="/forgot-password"
+          element={
+            <ForgotPasswordPage
+              onBackToSignIn={() => navigate('/sign-in')}
+              onOpenReset={() => navigate('/reset-password')}
+            />
+          }
+        />
+        <Route
+          path="/reset-password"
+          element={
+            <ResetPasswordPage
+              token={searchParams.get('token') ?? undefined}
+              onSuccess={() => navigate('/sign-in')}
+              onCancel={() => navigate('/sign-in')}
+            />
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </PageTransition>
+    </PageShell>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
