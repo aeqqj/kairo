@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SimulationRequest } from '../../../shared/contracts/simulation'
+import { runStubSimulation, type SimulationClient } from '../../shared/api/simulations'
+import { FCFS_FIXTURE, SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
+import { ComparePage } from './ComparePage'
+
+afterEach(cleanup)
+
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+const ALL_ALGORITHMS = ['fcfs', 'sjf', 'srtf', 'priority', 'rr', 'preemptive-priority']
+
+describe('ComparePage', () => {
+  it('shows SRTF (5.25 / 1.75) and FCFS (5.75 / 2.25) averages for the 4-process sample workload', async () => {
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('compare-left-avg-turnaround')).toHaveTextContent('5.25')
+      expect(screen.getByTestId('compare-left-avg-waiting')).toHaveTextContent('1.75')
+      expect(screen.getByTestId('compare-right-avg-turnaround')).toHaveTextContent('5.75')
+      expect(screen.getByTestId('compare-right-avg-waiting')).toHaveTextContent('2.25')
+    })
+
+    const leftSelect = screen.getByTestId('compare-left-algorithm') as HTMLSelectElement
+    const rightSelect = screen.getByTestId('compare-right-algorithm') as HTMLSelectElement
+    expect(leftSelect.value).toBe('srtf')
+    expect(rightSelect.value).toBe('fcfs')
+  })
+
+  it('offers all 6 scheduling algorithms in both selectors', async () => {
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} />)
+
+    const leftSelect = screen.getByTestId('compare-left-algorithm')
+    const rightSelect = screen.getByTestId('compare-right-algorithm')
+
+    for (const select of [leftSelect, rightSelect]) {
+      const optionValues = within(select)
+        .getAllByRole('option')
+        .map((opt) => (opt as HTMLOptionElement).value)
+      expect(optionValues).toEqual(ALL_ALGORITHMS)
+    }
+
+    await waitFor(() => {
+      expect(screen.getByTestId('compare-left-avg-turnaround')).toHaveTextContent('5.25')
+    })
+  })
+
+  it('only invokes runSimulation for the changed side and preserves the other side', async () => {
+    const user = userEvent.setup()
+    const spyClient: SimulationClient = vi.fn((req) => runStubSimulation(req))
+
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} runSimulation={spyClient} />)
+
+    await waitFor(() => {
+      expect(spyClient).toHaveBeenCalledTimes(2)
+    })
+    expect(spyClient).toHaveBeenNthCalledWith(1, SRTF_FIXTURE.request)
+    expect(spyClient).toHaveBeenNthCalledWith(2, FCFS_FIXTURE.request)
+
+    const leftPanel = screen.getByTestId('comparison-panel-left')
+    const leftTurnaroundBefore = screen.getByTestId('compare-left-avg-turnaround').textContent
+
+    // Change only the right side to Round Robin
+    const rightSelect = screen.getByTestId('compare-right-algorithm')
+    await user.selectOptions(rightSelect, 'rr')
+
+    await waitFor(() => {
+      expect(spyClient).toHaveBeenCalledTimes(3)
+    })
+    expect(spyClient).toHaveBeenNthCalledWith(3, {
+      algorithm: 'rr',
+      processes: SRTF_FIXTURE.request.processes,
+      timeQuantum: 2,
+    })
+
+    // Left side remains SRTF and untouched
+    expect((screen.getByTestId('compare-left-algorithm') as HTMLSelectElement).value).toBe('srtf')
+    expect(within(leftPanel).getByTestId('compare-left-avg-turnaround')).toHaveTextContent(
+      leftTurnaroundBefore!,
+    )
+
+    // Quantum input appears only on the right side
+    expect(screen.queryByTestId('compare-left-quantum')).not.toBeInTheDocument()
+    expect(screen.getByTestId('compare-right-quantum')).toHaveValue('2')
+  })
+
+  it('reads workload from router location state and defaults right side to srtf when left is fcfs', async () => {
+    const customRequest: SimulationRequest = {
+      algorithm: 'fcfs',
+      processes: SRTF_FIXTURE.request.processes,
+    }
+
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/compare', state: { request: customRequest } }]}>
+        <Routes>
+          <Route path="/compare" element={<ComparePage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('compare-left-avg-turnaround')).toHaveTextContent('5.75')
+      expect(screen.getByTestId('compare-right-avg-turnaround')).toHaveTextContent('5.25')
+    })
+
+    expect((screen.getByTestId('compare-left-algorithm') as HTMLSelectElement).value).toBe('fcfs')
+    expect((screen.getByTestId('compare-right-algorithm') as HTMLSelectElement).value).toBe('srtf')
+    expect(screen.getByRole('link', { name: /back to simulator/i })).toHaveAttribute('href', '/')
+  })
+
+  it('shares Compact / Expanded mode across both timeline charts', async () => {
+    const user = userEvent.setup()
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} />)
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('timeline-chart')).toHaveLength(2)
+    })
+
+    for (const chart of screen.getAllByTestId('timeline-chart')) {
+      expect(chart).toHaveAttribute('data-mode', 'compact')
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Expanded' }))
+
+    for (const chart of screen.getAllByTestId('timeline-chart')) {
+      expect(chart).toHaveAttribute('data-mode', 'expanded')
+    }
+  })
+
+  it('highlights the winning side with a -0.50 delta badge for SRTF vs FCFS', async () => {
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('compare-left-turnaround-delta')).toHaveTextContent('-0.50')
+      expect(screen.getByTestId('compare-left-waiting-delta')).toHaveTextContent('-0.50')
+    })
+
+    expect(screen.getByTestId('compare-left-turnaround-card')).toHaveClass('border-ink')
+    expect(screen.getByTestId('compare-left-waiting-card')).toHaveClass('border-ink')
+    expect(screen.queryByTestId('compare-right-turnaround-delta')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('compare-right-waiting-delta')).not.toBeInTheDocument()
+  })
+
+  it('cross-highlights matching process rows across both panels on hover', async () => {
+    const user = userEvent.setup()
+    render(<ComparePage initialRequest={SRTF_FIXTURE.request} />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('compare-left-row-P2')).toBeInTheDocument()
+      expect(screen.getByTestId('compare-right-row-P2')).toBeInTheDocument()
+    })
+
+    await user.hover(screen.getByTestId('compare-left-row-P2'))
+
+    expect(screen.getByTestId('compare-left-row-P2')).toHaveClass('bg-paper-selected')
+    expect(screen.getByTestId('compare-right-row-P2')).toHaveClass('bg-paper-selected')
+
+    await user.unhover(screen.getByTestId('compare-left-row-P2'))
+
+    expect(screen.getByTestId('compare-left-row-P2')).not.toHaveClass('bg-paper-selected')
+    expect(screen.getByTestId('compare-right-row-P2')).not.toHaveClass('bg-paper-selected')
+  })
+})
