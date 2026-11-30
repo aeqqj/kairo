@@ -1,1 +1,104 @@
 @import "tailwindcss";
+
+@theme {
+  --color-paper: #f4efe6;
+  --color-paper-field: #fbf8f2;
+  --color-paper-selected: #ebe3d3;
+  --color-line: #cfc6b4;
+  --color-ink: #1d1b18;
+  --color-muted: #6b6459;
+  --color-accent: #b8432e;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-mono);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--color-paper-selected);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .bg-paper-grid {
+    background-color: var(--color-paper);
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--color-line) 75%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 20px 20px;
+  }
+}
+
+@layer components {
+  .manual-panel {
+    border: 1px solid var(--color-line);
+    background-color: var(--color-paper);
+  }
+
+  .manual-btn {
+    border: 1px solid var(--color-line);
+    background-color: var(--color-paper-field);
+    color: var(--color-ink);
+    font-weight: 700;
+    transition: background-color 120ms ease;
+  }
+
+  .manual-btn:hover:not(:disabled) {
+    background-color: var(--color-paper-selected);
+  }
+
+  .manual-btn:disabled {
+    opacity: 0.4;
+  }
+
+  .manual-btn-primary {
+    border: 1px solid var(--color-ink);
+    background-color: var(--color-ink);
+    color: var(--color-paper-field);
+    font-weight: 700;
+    transition: opacity 120ms ease;
+  }
+
+  .manual-btn-primary:hover:not(:disabled) {
+    opacity: 0.85;
+  }
+
+  .manual-btn-primary:disabled {
+    opacity: 0.6;
+  }
+
+  .manual-input {
+    border: 1px solid var(--color-line);
+    background-color: var(--color-paper-field);
+    color: var(--color-ink);
+  }
+
+  .manual-input:focus {
+    outline: none;
+    border-color: var(--color-ink);
+  }
+
+  .manual-input[aria-invalid='true'] {
+    border-color: var(--color-accent);
+    background-color: var(--color-paper-selected);
+  }
+
+  .manual-input:disabled {
+    opacity: 0.6;
+  }
+}
