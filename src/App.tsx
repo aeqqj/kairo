@@ -1,14 +1,16 @@
 import { animated, useReducedMotion, useSpring } from '@react-spring/web'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { AuthProvider } from './features/account/api'
+import { AuthProvider, defaultAuthClient } from './features/account/api'
 import { SessionControl } from './features/account/components/SessionControl'
 import { ForgotPasswordPage } from './features/account/ForgotPasswordPage'
 import { ResetPasswordPage } from './features/account/ResetPasswordPage'
 import { SignInPage } from './features/account/SignInPage'
 import { SignUpPage } from './features/account/SignUpPage'
+import type { AuthClient, PendingResumeAction } from './features/account/types'
 import { ComparePage } from './features/compare/ComparePage'
 import { HistoryPage } from './features/history/HistoryPage'
+import { createSavedRunsHttpClient, defaultSavedRunsClient, type SavedRunsClient } from './features/history/api'
 import { SimulatorPage } from './features/simulator/SimulatorPage'
 import { PageShell } from './shared/components/PageShell'
 
@@ -43,7 +45,7 @@ function PageTransition({ animate, children }: { animate: boolean; children: Rea
   return <animated.div style={style}>{children}</animated.div>
 }
 
-function AppRoutes() {
+function AppRoutes({ savedRunsClient }: { savedRunsClient: SavedRunsClient }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -55,11 +57,16 @@ function AppRoutes() {
     prevPathRef.current = location.pathname
   }, [location.pathname])
 
+  function resumeAfterSignIn(action: PendingResumeAction | null) {
+    if (action?.onResume) return
+    navigate(action?.type === 'open-history' ? '/history' : '/')
+  }
+
   return (
     <PageShell sessionControl={<SessionControl onSignInClick={() => navigate('/sign-in')} />}>
       <PageTransition key={location.pathname} animate={hasPrevious}>
         <Routes location={location}>
-        <Route path="/" element={<SimulatorPage />} />
+        <Route path="/" element={<SimulatorPage savedRunsClient={savedRunsClient} />} />
         <Route path="/compare" element={<ComparePage />} />
         <Route path="/learn" element={<LearnPlaceholder />} />
         <Route path="/learn/*" element={<LearnPlaceholder />} />
@@ -67,6 +74,7 @@ function AppRoutes() {
           path="/history"
           element={
             <HistoryPage
+              client={savedRunsClient}
               onSignIn={() => navigate('/sign-in')}
               onOpenSnapshot={(savedRun) => navigate('/', { state: { savedRun } })}
             />
@@ -76,9 +84,7 @@ function AppRoutes() {
           path="/sign-in"
           element={
             <SignInPage
-              onSuccess={(resumed) =>
-                navigate(resumed?.type === 'open-history' ? '/history' : '/')
-              }
+              onSuccess={resumeAfterSignIn}
               onCancel={() => navigate('/')}
               onForgotPassword={() => navigate('/forgot-password')}
               onCreateAccount={() => navigate('/sign-up')}
@@ -89,9 +95,7 @@ function AppRoutes() {
           path="/sign-up"
           element={
             <SignUpPage
-              onSuccess={(resumed) =>
-                navigate(resumed?.type === 'open-history' ? '/history' : '/')
-              }
+              onSuccess={resumeAfterSignIn}
               onCancel={() => navigate('/')}
               onSignIn={() => navigate('/sign-in')}
             />
@@ -123,11 +127,16 @@ function AppRoutes() {
   )
 }
 
-export default function App() {
+export default function App({ authClient = defaultAuthClient }: { authClient?: AuthClient }) {
+  const savedRunsClient = useMemo(() => {
+    const getAccessToken = authClient.getAccessToken?.bind(authClient)
+    return getAccessToken ? createSavedRunsHttpClient(getAccessToken) : defaultSavedRunsClient
+  }, [authClient])
+
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <AppRoutes />
+      <AuthProvider client={authClient}>
+        <AppRoutes savedRunsClient={savedRunsClient} />
       </AuthProvider>
     </BrowserRouter>
   )

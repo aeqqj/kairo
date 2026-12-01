@@ -32,6 +32,7 @@ export interface ResetPasswordInput {
 
 export interface AuthClient {
   getSession(): Promise<AuthUser | null>
+  getAccessToken?(): Promise<string | null>
   signIn(credentials: SignInCredentials): Promise<AuthUser>
   signUp(input: SignUpInput): Promise<AuthUser>
   signOut(): Promise<void>

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom'
 import type { SavedRunSnapshot } from '../../../shared/contracts/saved-run'
 import type { SimulationRequest, SimulationResponse } from '../../../shared/contracts/simulation'
-import { runStubSimulation } from '../../shared/api/simulations'
+import { runSimulationRequest } from '../../shared/api/simulations'
 import { useAuth } from '../account/api'
-import { defaultSavedRunsClient } from '../history/api'
+import { defaultSavedRunsClient, type SavedRunsClient } from '../history/api'
 import { ExportControls } from './components/ExportControls'
 import { ResultsPanel } from './components/ResultsPanel'
 import { TracePanel } from './components/TracePanel'
@@ -16,11 +16,12 @@ import { createProcess, defaultWorkload, processFields, PROCESS_LIMITS, processP
 
 export interface SimulatorPageProps {
   runSimulation?: RunSimulation<SimulationResponse>
+  savedRunsClient?: SavedRunsClient
 }
 
 interface SimulatorLocationState {
   savedRun?: SavedRunSnapshot
-  justSaved?: boolean
+  pendingSave?: { run: SubmittedRun; key: string }
 }
 
 interface SubmittedRun {
@@ -47,24 +48,29 @@ function requestToDraft(request: SimulationRequest): WorkloadDraft {
   }
 }
 
-export function SimulatorPage({ runSimulation = runStubSimulation }: SimulatorPageProps) {
+type SimulatorDependencies = Required<SimulatorPageProps>
+
+export function SimulatorPage({
+  runSimulation = runSimulationRequest,
+  savedRunsClient = defaultSavedRunsClient,
+}: SimulatorPageProps) {
   const inRouter = useInRouterContext()
 
   if (inRouter) {
-    return <RouterSimulatorPage runSimulation={runSimulation} />
+    return <RouterSimulatorPage runSimulation={runSimulation} savedRunsClient={savedRunsClient} />
   }
 
-  return <SimulatorPageContent runSimulation={runSimulation} />
+  return <SimulatorPageContent runSimulation={runSimulation} savedRunsClient={savedRunsClient} />
 }
 
-function RouterSimulatorPage({ runSimulation }: { runSimulation: RunSimulation<SimulationResponse> }) {
+function RouterSimulatorPage(props: SimulatorDependencies) {
   const navigate = useNavigate()
   const location = useLocation()
   const state = (location.state as SimulatorLocationState | null) ?? null
 
   return (
     <SimulatorPageContent
-      runSimulation={runSimulation}
+      {...props}
       locationState={state}
       onNavigate={(to, options) => navigate(to, options)}
     />
@@ -73,10 +79,10 @@ function RouterSimulatorPage({ runSimulation }: { runSimulation: RunSimulation<S
 
 function SimulatorPageContent({
   runSimulation,
+  savedRunsClient,
   locationState = null,
   onNavigate,
-}: {
-  runSimulation: RunSimulation<SimulationResponse>
+}: SimulatorDependencies & {
   locationState?: SimulatorLocationState | null
   onNavigate?: (to: string, options?: { state?: unknown; replace?: boolean }) => void
 }) {
@@ -84,14 +90,14 @@ function SimulatorPageContent({
   const [loadedSnapshot, setLoadedSnapshot] = useState<SubmittedRun | null>(null)
   const [chartMode, setChartMode] = useState<'compact' | 'expanded'>('compact')
   const [highlightedProcessId, setHighlightedProcessId] = useState<string | null>(null)
-  const [isSaving, setIsSaving] = useState(false)
   const [saveStatus, setSaveStatus] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const { status: authStatus, setPendingAction } = useAuth()
   const chartRef = useRef<HTMLDivElement>(null)
   const idempotencyKeyRef = useRef<string>(createIdempotencyKey())
-  const handledSavedRunRef = useRef<SavedRunSnapshot | null>(null)
+  const savingKeyRef = useRef<string | null>(null)
+  const handledRestoredRunRef = useRef<SubmittedRun | null>(null)
 
   const executeSimulation = useCallback<RunSimulation<SubmittedRun>>(
     async (request, signal) => {
@@ -112,23 +118,44 @@ function SimulatorPageContent({
   useEffect(() => {
     if (!result) return
     idempotencyKeyRef.current = createIdempotencyKey()
-    setIsSaving(false)
     setSaveStatus(null)
     setSaveError(null)
   }, [result])
 
-  // Load a saved snapshot when navigated here from History or after sign-in resume.
-  useEffect(() => {
-    const savedRun = locationState?.savedRun
-    if (!savedRun || handledSavedRunRef.current === savedRun) return
-
-    handledSavedRunRef.current = savedRun
-    reset()
-    setDraft(requestToDraft(savedRun.request))
-    setLoadedSnapshot({ request: savedRun.request, response: savedRun.response })
+  const saveRun = useCallback(async (submitted: SubmittedRun, key: string) => {
+    if (savingKeyRef.current === key) return
+    savingKeyRef.current = key
     setSaveError(null)
-    setSaveStatus(locationState?.justSaved ? 'Run saved to history.' : null)
-  }, [locationState, reset])
+    try {
+      await savedRunsClient.save(submitted.request, key)
+      if (idempotencyKeyRef.current === key) setSaveStatus('Run saved to history.')
+    } catch (err) {
+      if (idempotencyKeyRef.current === key) {
+        setSaveError(err instanceof Error ? err.message : 'Unable to save run.')
+      }
+    } finally {
+      if (savingKeyRef.current === key) savingKeyRef.current = null
+    }
+  }, [savedRunsClient])
+
+  useEffect(() => {
+    const pendingSave = locationState?.pendingSave
+    const restored = pendingSave?.run ?? locationState?.savedRun
+    if (!restored || restored === handledRestoredRunRef.current) return
+    if (pendingSave && authStatus !== 'signed-in') return
+
+    handledRestoredRunRef.current = restored
+    reset()
+    setDraft(requestToDraft(restored.request))
+    setLoadedSnapshot(restored)
+    setSaveError(null)
+    setSaveStatus(null)
+    idempotencyKeyRef.current = pendingSave?.key ?? createIdempotencyKey()
+    if (pendingSave) {
+      onNavigate?.('/', { state: null, replace: true })
+      void saveRun(restored, pendingSave.key)
+    }
+  }, [authStatus, locationState, onNavigate, reset, saveRun])
 
   // Jump directly to the completed state when a saved snapshot is loaded.
   useEffect(() => {
@@ -161,6 +188,7 @@ function SimulatorPageContent({
 
   function handleReset() {
     reset()
+    idempotencyKeyRef.current = createIdempotencyKey()
     setLoadedSnapshot(null)
     setSaveStatus(null)
     setSaveError(null)
@@ -172,43 +200,21 @@ function SimulatorPageContent({
     onNavigate('/compare', { state: { request: activeRun.request } })
   }
 
-  async function handleSaveRun() {
+  function handleSaveRun() {
     if (!activeRun) return
 
     if (authStatus !== 'signed-in') {
-      const requestToSave = activeRun.request
-      const responseToPreserve = activeRun.response
-      const key = idempotencyKeyRef.current
+      const pendingSave = { run: activeRun, key: idempotencyKeyRef.current }
       setPendingAction({
         type: 'save-run',
         label: 'Sign in to save your completed run.',
-        onResume: () => {
-          void defaultSavedRunsClient.save(requestToSave, key).then((snapshot) => {
-            onNavigate?.('/', {
-              state: {
-                savedRun: { ...snapshot, response: responseToPreserve },
-                justSaved: true,
-              },
-              replace: true,
-            })
-          })
-        },
+        onResume: () => onNavigate?.('/', { state: { pendingSave }, replace: true }),
       })
       onNavigate?.('/sign-in')
       return
     }
 
-    if (isSaving) return
-    setIsSaving(true)
-    setSaveError(null)
-    try {
-      await defaultSavedRunsClient.save(activeRun.request, idempotencyKeyRef.current)
-      setSaveStatus('Run saved to history.')
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Unable to save run.')
-    } finally {
-      setIsSaving(false)
-    }
+    void saveRun(activeRun, idempotencyKeyRef.current)
   }
 
   const showWorkload = playback.phase !== 'running'
@@ -285,7 +291,7 @@ function SimulatorPageContent({
               <ResultsPanel
                 response={activeRun.response}
                 onCompare={handleCompare}
-                onSaveRun={() => void handleSaveRun()}
+                onSaveRun={handleSaveRun}
                 highlightedProcessId={highlightedProcessId}
                 onHoverProcess={setHighlightedProcessId}
               />
