@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simulate } from '../../../server/src/features/simulations/scheduler/simulate'
@@ -79,7 +80,11 @@ describe('ComparePage', () => {
     const user = userEvent.setup()
     const spyClient: SimulationClient = vi.fn(async (req) => simulate(req))
 
-    render(<ComparePage initialRequest={SRTF_FIXTURE.request} runSimulation={spyClient} />)
+    render(
+      <StrictMode>
+        <ComparePage initialRequest={SRTF_FIXTURE.request} runSimulation={spyClient} />
+      </StrictMode>,
+    )
 
     await waitFor(() => {
       expect(spyClient).toHaveBeenCalledTimes(2)
