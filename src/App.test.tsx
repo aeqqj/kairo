@@ -110,18 +110,21 @@ describe('account actions with the saved-run API client', () => {
     expect(window.location.pathname).toBe('/sign-up')
   })
 
-  it('requires a recovery link and submits the token from the email URL fragment', async () => {
+  it('requires a recovery link and submits the session from the email URL fragment', async () => {
     const user = userEvent.setup()
     const resetPassword = vi.fn(async () => undefined)
-    const withoutLink = renderWithAuth('/reset-password', { resetPassword })
+    const withoutLink = renderWithAuth('/reset-password#access_token=test-access&refresh_token=test-refresh&type=signup', { resetPassword })
     expect(screen.getByText('Open the password reset link from your email.')).toBeInTheDocument()
     withoutLink.unmount()
 
-    renderWithAuth('/reset-password#token_hash=recovery-link', { resetPassword })
+    renderWithAuth('/reset-password#access_token=test-access&refresh_token=test-refresh&type=recovery', { resetPassword })
     await user.type(screen.getByLabelText('New password', { exact: true }), 'new-password')
     await user.type(screen.getByLabelText('Confirm new password', { exact: true }), 'new-password')
     await user.click(screen.getByRole('button', { name: 'Set a new password' }))
     expect(await screen.findByText('Password updated.')).toBeInTheDocument()
-    expect(resetPassword).toHaveBeenCalledExactlyOnceWith({ token: 'recovery-link', password: 'new-password' })
+    expect(resetPassword).toHaveBeenCalledExactlyOnceWith({
+      recoverySession: { accessToken: 'test-access', refreshToken: 'test-refresh' },
+      password: 'new-password',
+    })
   })
 })

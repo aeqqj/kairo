@@ -21,13 +21,13 @@ Run `npm run build` to type-check and build for production.
    from your Supabase project's Connect dialog. Set `DATABASE_URL` to a PostgreSQL connection
    string for a role that can create the private schema, table, and index on first startup.
    Keep the database connection string in `DATABASE_URL`, which is server-only.
+   For hosted Supabase, use `sslmode=verify-full` and point `sslrootcert` at the
+   [Supabase CA certificate](https://supabase.com/docs/guides/database/psql).
 2. In Supabase Auth, enable email/password sign-ups and email confirmation. Keep the default
-   signup confirmation email link. Set the app's Site URL and allow both the root URL
+   confirmation and recovery email links. Set the app's Site URL and allow both the root URL
    and `/reset-password` for each app origin, including `http://localhost:5173` for Vite.
-3. In the Supabase **Reset password** email template, set the recovery link's `href`
-   to `{{ .RedirectTo }}#token_hash={{ .TokenHash }}`. Configure
-   [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) to deliver auth emails to
-   people outside the project team.
+3. With the built-in Supabase sender, test with an organization team email address. Configure
+   [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for delivery outside the project team.
 4. Restart both development servers. With a test email, sign up, follow the confirmation link,
    and sign in. Request a password reset, open the emailed link, set a new password, then
    sign in with it. To check saved runs, start as a guest, complete a simulation, click

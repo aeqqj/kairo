@@ -1,16 +1,17 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useAuth } from './api'
 import { PasswordField } from './components/PasswordField'
+import type { ResetPasswordInput } from './types'
 
 export interface ResetPasswordPageProps {
-  token?: string
+  recoverySession?: ResetPasswordInput['recoverySession']
   missingLink?: boolean
   onRequestLink?: () => void
   onSuccess?: () => void
   onCancel?: () => void
 }
 
-export function ResetPasswordPage({ token, missingLink, onRequestLink, onSuccess, onCancel }: ResetPasswordPageProps) {
+export function ResetPasswordPage({ recoverySession, missingLink, onRequestLink, onSuccess, onCancel }: ResetPasswordPageProps) {
   const id = useId()
   const { resetPassword, error, clearError } = useAuth()
   const [password, setPassword] = useState('')
@@ -37,7 +38,7 @@ export function ResetPasswordPage({ token, missingLink, onRequestLink, onSuccess
 
     setIsSubmitting(true)
     try {
-      await resetPassword({ token, password })
+      await resetPassword({ recoverySession, password })
       setCompleted(true)
     } catch {
       // Error is stored in AuthProvider and displayed on the form.

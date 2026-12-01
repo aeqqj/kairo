@@ -1,6 +1,6 @@
 import { animated, useReducedMotion, useSpring } from '@react-spring/web'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AuthProvider, defaultAuthClient, useAuth } from './features/account/api'
 import { SessionControl } from './features/account/components/SessionControl'
 import { ForgotPasswordPage } from './features/account/ForgotPasswordPage'
@@ -48,9 +48,13 @@ function PageTransition({ animate, children }: { animate: boolean; children: Rea
 function AppRoutes({ savedRunsClient, requireRecoveryLink }: { savedRunsClient: SavedRunsClient; requireRecoveryLink: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
   const { user } = useAuth()
-  const recoveryToken = new URLSearchParams(location.hash.slice(1)).get('token_hash')
+  const recoveryParams = new URLSearchParams(location.hash.slice(1))
+  const accessToken = recoveryParams.get('access_token')
+  const refreshToken = recoveryParams.get('refresh_token')
+  const recoverySession = recoveryParams.get('type') === 'recovery' && accessToken && refreshToken
+    ? { accessToken, refreshToken }
+    : undefined
   const prevPathRef = useRef<string | null>(null)
 
   const hasPrevious = prevPathRef.current !== null && prevPathRef.current !== location.pathname
@@ -117,8 +121,8 @@ function AppRoutes({ savedRunsClient, requireRecoveryLink }: { savedRunsClient: 
           path="/reset-password"
           element={
             <ResetPasswordPage
-              token={recoveryToken ?? (requireRecoveryLink ? undefined : searchParams.get('token') ?? undefined)}
-              missingLink={requireRecoveryLink && !recoveryToken}
+              recoverySession={recoverySession}
+              missingLink={requireRecoveryLink && !recoverySession}
               onRequestLink={() => navigate('/forgot-password', { replace: true })}
               onSuccess={() => navigate('/sign-in', { replace: true })}
               onCancel={() => navigate('/sign-in', { replace: true })}

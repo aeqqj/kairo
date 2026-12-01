@@ -26,7 +26,7 @@ export interface RequestResetInput {
 }
 
 export interface ResetPasswordInput {
-  token?: string
+  recoverySession?: { accessToken: string; refreshToken: string }
   password: string
 }
 

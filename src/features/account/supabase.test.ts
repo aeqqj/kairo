@@ -50,7 +50,10 @@ it('keeps signup pending until confirmation and publishes the normal sign-in ses
   }
 })
 
-it('verifies the recovery token, retries a rejected password, and signs in with the updated password', async () => {
+it('validates the recovery session, retries a rejected password, and signs in with the updated password', async () => {
+  const encode = (object: object) => Buffer.from(JSON.stringify(object)).toString('base64url')
+  const recoveredToken = `${encode({ alg: 'HS256' })}.${encode({ exp: Math.floor(Date.now() / 1000) + 3600 })}.mock-signature`
+  const recoverySession = { accessToken: recoveredToken, refreshToken: 'recovery-refresh-token' }
   let password = 'first-password'
   const fetchAuth = vi.fn(async (input: string, init: RequestInit) => {
     const url = new URL(input)
@@ -59,15 +62,13 @@ it('verifies the recovery token, retries a rejected password, and signs in with 
       expect(JSON.parse(String(init.body))).toMatchObject({ email })
       return Response.json({})
     }
-    if (url.pathname.endsWith('/verify')) {
-      const body = JSON.parse(String(init.body))
-      expect(body.type).toBe('recovery')
-      return body.token_hash === 'email-recovery-token'
-        ? session('recovery-session')
-        : Response.json({ code: 'otp_expired', msg: 'Token has expired' }, { status: 403 })
+    if (url.pathname.endsWith('/user') && init.method === 'GET') {
+      return new Headers(init.headers).get('Authorization') === `Bearer ${recoveredToken}`
+        ? Response.json(user)
+        : Response.json({ code: 'bad_jwt', msg: 'Token has expired' }, { status: 403 })
     }
     if (url.pathname.endsWith('/user') && init.method === 'PUT') {
-      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer recovery-session')
+      expect(new Headers(init.headers).get('Authorization')).toBe(`Bearer ${recoveredToken}`)
       const replacement = JSON.parse(String(init.body)).password
       if (replacement === 'weak-password') {
         return Response.json({ code: 'validation_failed', msg: 'Choose a stronger password' }, { status: 422 })
@@ -82,15 +83,16 @@ it('verifies the recovery token, retries a rejected password, and signs in with 
   })
   vi.stubGlobal('fetch', fetchAuth)
   const client = createSupabaseAuthClient(config, origin)
-  const token = 'email-recovery-token'
 
   await client.requestPasswordReset({ email })
   await expect(client.resetPassword({ password: 'new-password' })).rejects.toThrow('Open the password reset link')
-  await expect(client.resetPassword({ token: 'expired', password: 'new-password' })).rejects.toThrow('invalid or expired')
-  await expect(client.resetPassword({ token, password: 'weak-password' })).rejects.toThrow('Choose a stronger password')
+  await expect(client.resetPassword({
+    recoverySession: { ...recoverySession, accessToken: `${recoveredToken}x` },
+    password: 'new-password',
+  })).rejects.toThrow('invalid or expired')
+  await expect(client.resetPassword({ recoverySession, password: 'weak-password' })).rejects.toThrow('Choose a stronger password')
   expect(await client.getAccessToken!()).toBeNull()
-  await client.resetPassword({ token, password: 'new-password' })
-  expect(fetchAuth.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/verify'))).toHaveLength(2)
+  await client.resetPassword({ recoverySession, password: 'new-password' })
   expect(await client.getAccessToken!()).toBeNull()
   expect(await client.signIn({ email, password: 'new-password' })).toEqual({ id: 'account-a', email })
   await client.signOut()

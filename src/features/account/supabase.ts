@@ -7,17 +7,23 @@ function accountUser(user: User | undefined | null): AuthUser | null {
 }
 
 export function createSupabaseAuthClient({ url, publishableKey }: SupabaseConfig, origin: string): AuthClient {
-  const { auth } = createClient(url, publishableKey, { auth: { flowType: 'pkce' } })
+  const { auth } = createClient(url, publishableKey, {
+    auth: {
+      flowType: 'pkce',
+      detectSessionInUrl: typeof window === 'undefined' || window.location.pathname !== '/reset-password',
+    },
+  })
   // Recovery should never replace the regular browser session or grant access to run history.
   const { auth: recovery } = createClient(url, publishableKey, {
     auth: {
       autoRefreshToken: false,
       detectSessionInUrl: false,
+      flowType: 'implicit',
       persistSession: false,
       storageKey: 'kairo-password-recovery',
     },
   })
-  let verifiedRecoveryToken: string | null = null
+  let resettingPassword = false
 
   return {
     async getSession() {
@@ -60,24 +66,27 @@ export function createSupabaseAuthClient({ url, publishableKey }: SupabaseConfig
       })
       if (error) throw error
     },
-    async resetPassword({ token, password }) {
-      if (!token) throw new Error('Open the password reset link from your email.')
-
-      if (token !== verifiedRecoveryToken) {
-        const { data, error } = await recovery.verifyOtp({ token_hash: token, type: 'recovery' })
+    async resetPassword({ recoverySession, password }) {
+      if (!recoverySession) throw new Error('Open the password reset link from your email.')
+      if (resettingPassword) throw new Error('A password update is already in progress.')
+      resettingPassword = true
+      try {
+        const { data, error } = await recovery.setSession({
+          access_token: recoverySession.accessToken,
+          refresh_token: recoverySession.refreshToken,
+        })
         if (error?.status === 400 || error?.status === 401 || error?.status === 403) {
           throw new Error('This reset link is invalid or expired. Request a new one.')
         }
         if (error) throw error
         if (!data.session) throw new Error('This reset link is invalid or expired. Request a new one.')
-        verifiedRecoveryToken = token
-      }
 
-      // Keep the verified recovery context if Supabase rejects the password and the user retries.
-      const { error } = await recovery.updateUser({ password })
-      if (error) throw error
-      verifiedRecoveryToken = null
-      await recovery.signOut({ scope: 'local' })
+        const { error: updateError } = await recovery.updateUser({ password })
+        if (updateError) throw updateError
+        await recovery.signOut({ scope: 'local' })
+      } finally {
+        resettingPassword = false
+      }
     },
   }
 }
