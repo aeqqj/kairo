@@ -16,6 +16,7 @@ export function SignUpPage({ onSuccess, onCancel, onSignIn }: SignUpPageProps) {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
+  const [confirmationSent, setConfirmationSent] = useState(false)
 
   const isPending = status === 'pending'
   const formError = localError ?? error
@@ -39,7 +40,13 @@ export function SignUpPage({ onSuccess, onCancel, onSignIn }: SignUpPageProps) {
     }
 
     try {
-      await signUp({ email, password })
+      const user = await signUp({ email, password })
+      if (!user) {
+        setConfirmationSent(true)
+        setPassword('')
+        setConfirmPassword('')
+        return
+      }
       const resumed = consumePendingAction()
       if (resumed && 'onResume' in resumed && resumed.onResume) {
         resumed.onResume()
@@ -58,7 +65,12 @@ export function SignUpPage({ onSuccess, onCancel, onSignIn }: SignUpPageProps) {
         </h1>
       </div>
 
-      <form noValidate className="mt-5 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+      {confirmationSent && (
+        <p role="status" className="mt-5 border border-line bg-paper-selected p-4 text-ink">
+          Check your email for a confirmation link, then sign in.
+        </p>
+      )}
+      <form hidden={confirmationSent} noValidate className="mt-5 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
         <div>
           <label htmlFor={`${id}-email`} className="block text-[15px] text-muted">
             Email address

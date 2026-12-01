@@ -94,7 +94,7 @@ export interface AuthContextValue {
   consumePendingAction: () => PendingResumeAction | null
   clearError: () => void
   signIn: (credentials: SignInCredentials) => Promise<AuthUser>
-  signUp: (input: SignUpInput) => Promise<AuthUser>
+  signUp: (input: SignUpInput) => Promise<AuthUser | null>
   signOut: () => Promise<void>
   requestPasswordReset: (input: RequestResetInput) => Promise<void>
   resetPassword: (input: ResetPasswordInput) => Promise<void>
@@ -116,19 +116,21 @@ export function AuthProvider({ children, client = defaultAuthClient, initialUser
 
   useEffect(() => {
     if (initialUser !== null) return
-    let active = true
     setStatus('pending')
+    const applySession = (sessionUser: AuthUser | null) => {
+      setUser(sessionUser)
+      setStatus(sessionUser ? 'signed-in' : 'guest')
+    }
+    if (client.subscribeToSession) return client.subscribeToSession(applySession)
+
+    let active = true
     client
       .getSession()
       .then((sessionUser) => {
-        if (!active) return
-        setUser(sessionUser)
-        setStatus(sessionUser ? 'signed-in' : 'guest')
+        if (active) applySession(sessionUser)
       })
       .catch(() => {
-        if (!active) return
-        setUser(null)
-        setStatus('guest')
+        if (active) applySession(null)
       })
     return () => {
       active = false
@@ -170,7 +172,7 @@ export function AuthProvider({ children, client = defaultAuthClient, initialUser
       try {
         const createdUser = await client.signUp(input)
         setUser(createdUser)
-        setStatus('signed-in')
+        setStatus(createdUser ? 'signed-in' : 'guest')
         return createdUser
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unable to create account.'

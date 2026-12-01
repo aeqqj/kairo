@@ -21,6 +21,7 @@ export interface SimulatorPageProps {
 
 interface SimulatorLocationState {
   savedRun?: SavedRunSnapshot
+  savedRunOwner?: string
   pendingSave?: { run: SubmittedRun; key: string }
 }
 
@@ -66,12 +67,15 @@ export function SimulatorPage({
 function RouterSimulatorPage(props: SimulatorDependencies) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { user } = useAuth()
   const state = (location.state as SimulatorLocationState | null) ?? null
+  const ownsSnapshot = !state?.savedRunOwner || state.savedRunOwner === user?.id
 
   return (
     <SimulatorPageContent
       {...props}
-      locationState={state}
+      key={state?.savedRunOwner && user?.id}
+      locationState={ownsSnapshot ? state : null}
       onNavigate={(to, options) => navigate(to, options)}
     />
   )

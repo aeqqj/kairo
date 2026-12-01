@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { createStubAuthClient } from './features/account/api'
+import type { AuthClient } from './features/account/types'
 import { SAMPLE_SAVED_RUNS, toSavedRunSummary } from './features/history/api'
 import { SRTF_FIXTURE } from './shared/fixtures/simulation-fixtures'
 
@@ -13,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderWithAuth(path: string) {
+function renderWithAuth(path: string, overrides: Partial<AuthClient> = {}) {
   window.history.replaceState(null, '', path)
   vi.stubGlobal('matchMedia', vi.fn(() => ({
     matches: true,
@@ -28,6 +29,7 @@ function renderWithAuth(path: string) {
     async getAccessToken() {
       return (await auth.getSession()) ? 'verified-by-test-api' : null
     },
+    ...overrides,
   }} />)
 }
 
@@ -88,5 +90,38 @@ describe('account actions with the saved-run API client', () => {
     expect(await screen.findByTestId('avg-turnaround')).toHaveTextContent('5.75')
     expect(screen.getByLabelText('Algorithm')).toHaveValue('fcfs')
     expect(paths).toEqual(['/api/runs', `/api/runs/${snapshot.runId}`])
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByText('No run yet')).toBeInTheDocument()
+    expect(screen.getByLabelText('Algorithm')).toHaveValue('srtf')
+  })
+
+  it('tells users to confirm their email when signup returns no session', async () => {
+    const user = userEvent.setup()
+    renderWithAuth('/sign-up', { signUp: vi.fn(async () => null) })
+    const form = within(screen.getByRole('region', { name: 'Create account' }))
+    const email = form.getByLabelText('Email address')
+    await waitFor(() => expect(email).toBeEnabled())
+    await user.type(email, 'student@example.com')
+    await user.type(form.getByLabelText('Password', { exact: true }), 'test-password')
+    await user.type(form.getByLabelText('Confirm password', { exact: true }), 'test-password')
+    await user.click(form.getByRole('button', { name: 'Create account' }))
+    expect(await form.findByText('Check your email for a confirmation link, then sign in.')).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/sign-up')
+  })
+
+  it('requires a recovery link and submits the token from the email URL fragment', async () => {
+    const user = userEvent.setup()
+    const resetPassword = vi.fn(async () => undefined)
+    const withoutLink = renderWithAuth('/reset-password', { resetPassword })
+    expect(screen.getByText('Open the password reset link from your email.')).toBeInTheDocument()
+    withoutLink.unmount()
+
+    renderWithAuth('/reset-password#token_hash=recovery-link', { resetPassword })
+    await user.type(screen.getByLabelText('New password', { exact: true }), 'new-password')
+    await user.type(screen.getByLabelText('Confirm new password', { exact: true }), 'new-password')
+    await user.click(screen.getByRole('button', { name: 'Set a new password' }))
+    expect(await screen.findByText('Password updated.')).toBeInTheDocument()
+    expect(resetPassword).toHaveBeenCalledExactlyOnceWith({ token: 'recovery-link', password: 'new-password' })
   })
 })

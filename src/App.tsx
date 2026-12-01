@@ -1,7 +1,7 @@
 import { animated, useReducedMotion, useSpring } from '@react-spring/web'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { AuthProvider, defaultAuthClient } from './features/account/api'
+import { AuthProvider, defaultAuthClient, useAuth } from './features/account/api'
 import { SessionControl } from './features/account/components/SessionControl'
 import { ForgotPasswordPage } from './features/account/ForgotPasswordPage'
 import { ResetPasswordPage } from './features/account/ResetPasswordPage'
@@ -45,10 +45,12 @@ function PageTransition({ animate, children }: { animate: boolean; children: Rea
   return <animated.div style={style}>{children}</animated.div>
 }
 
-function AppRoutes({ savedRunsClient }: { savedRunsClient: SavedRunsClient }) {
+function AppRoutes({ savedRunsClient, requireRecoveryLink }: { savedRunsClient: SavedRunsClient; requireRecoveryLink: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const { user } = useAuth()
+  const recoveryToken = new URLSearchParams(location.hash.slice(1)).get('token_hash')
   const prevPathRef = useRef<string | null>(null)
 
   const hasPrevious = prevPathRef.current !== null && prevPathRef.current !== location.pathname
@@ -74,9 +76,10 @@ function AppRoutes({ savedRunsClient }: { savedRunsClient: SavedRunsClient }) {
           path="/history"
           element={
             <HistoryPage
+              key={user?.id ?? 'guest'}
               client={savedRunsClient}
               onSignIn={() => navigate('/sign-in')}
-              onOpenSnapshot={(savedRun) => navigate('/', { state: { savedRun } })}
+              onOpenSnapshot={(savedRun) => navigate('/', { state: { savedRun, savedRunOwner: user?.id } })}
             />
           }
         />
@@ -106,7 +109,7 @@ function AppRoutes({ savedRunsClient }: { savedRunsClient: SavedRunsClient }) {
           element={
             <ForgotPasswordPage
               onBackToSignIn={() => navigate('/sign-in')}
-              onOpenReset={() => navigate('/reset-password')}
+              onOpenReset={requireRecoveryLink ? undefined : () => navigate('/reset-password')}
             />
           }
         />
@@ -114,9 +117,11 @@ function AppRoutes({ savedRunsClient }: { savedRunsClient: SavedRunsClient }) {
           path="/reset-password"
           element={
             <ResetPasswordPage
-              token={searchParams.get('token') ?? undefined}
-              onSuccess={() => navigate('/sign-in')}
-              onCancel={() => navigate('/sign-in')}
+              token={recoveryToken ?? (requireRecoveryLink ? undefined : searchParams.get('token') ?? undefined)}
+              missingLink={requireRecoveryLink && !recoveryToken}
+              onRequestLink={() => navigate('/forgot-password', { replace: true })}
+              onSuccess={() => navigate('/sign-in', { replace: true })}
+              onCancel={() => navigate('/sign-in', { replace: true })}
             />
           }
         />
@@ -136,7 +141,7 @@ export default function App({ authClient = defaultAuthClient }: { authClient?: A
   return (
     <BrowserRouter>
       <AuthProvider client={authClient}>
-        <AppRoutes savedRunsClient={savedRunsClient} />
+        <AppRoutes savedRunsClient={savedRunsClient} requireRecoveryLink={Boolean(authClient.getAccessToken)} />
       </AuthProvider>
     </BrowserRouter>
   )
