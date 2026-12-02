@@ -1,21 +1,31 @@
 import type {
+  Algorithm,
   ProcessInput,
   ProcessResult,
   SimulationRequest,
   SimulationResponse,
   TimelineBlock,
 } from '../contracts/simulation'
+import {
+  compareByArrivalThenIndex,
+  fcfsTimeline,
+  indexProcesses,
+  priorityTimeline,
+  sjfTimeline,
+  type IndexedProcess,
+} from './run-to-completion'
+
+export { fcfsTimeline, priorityTimeline, sjfTimeline }
 
 const MAX_TIMELINE_BLOCKS = 10_000
 
 export class TimelineTooLarge extends Error {}
 
-interface IndexedProcess extends ProcessInput {
-  index: number
-  processId: string
-}
+export type AlgorithmTimeline = (request: SimulationRequest) => TimelineBlock[]
 
-function mergeTimeline(blocks: TimelineBlock[]): TimelineBlock[] {
+export type AlgorithmRegistry = Record<Algorithm, AlgorithmTimeline>
+
+export function mergeTimeline(blocks: TimelineBlock[]): TimelineBlock[] {
   const merged: TimelineBlock[] = []
   for (const block of blocks) {
     if (block.end <= block.start) continue
@@ -29,17 +39,29 @@ function mergeTimeline(blocks: TimelineBlock[]): TimelineBlock[] {
   return merged
 }
 
-function buildResponse(
-  processes: IndexedProcess[],
-  timeline: TimelineBlock[],
-  completionTimes: number[],
-  firstStarts: number[],
+export function buildSimulationResponse(
+  processes: ProcessInput[],
+  rawTimeline: TimelineBlock[],
 ): SimulationResponse {
-  const results: ProcessResult[] = processes.map((p) => {
-    const completionTime = completionTimes[p.index]
+  const indexed = indexProcesses(processes)
+  const timeline = mergeTimeline(rawTimeline)
+  const firstStarts = new Map<string, number>()
+  const completionTimes = new Map<string, number>()
+
+  for (const block of timeline) {
+    if (block.processId === null) continue
+    if (!firstStarts.has(block.processId)) {
+      firstStarts.set(block.processId, block.start)
+    }
+    completionTimes.set(block.processId, block.end)
+  }
+
+  const results: ProcessResult[] = indexed.map((p) => {
+    const completionTime = completionTimes.get(p.processId) ?? p.arrivalTime
+    const firstStart = firstStarts.get(p.processId) ?? p.arrivalTime
     const turnaroundTime = completionTime - p.arrivalTime
     const waitingTime = turnaroundTime - p.burstTime
-    const responseTime = firstStarts[p.index] - p.arrivalTime
+    const responseTime = firstStart - p.arrivalTime
     return {
       processId: p.processId,
       arrivalTime: p.arrivalTime,
@@ -56,7 +78,7 @@ function buildResponse(
   const totalWaiting = results.reduce((sum, r) => sum + r.waitingTime, 0)
 
   return {
-    timeline: mergeTimeline(timeline),
+    timeline,
     results,
     averages: {
       turnaroundTime: count > 0 ? totalTurnaround / count : 0,
@@ -65,73 +87,11 @@ function buildResponse(
   }
 }
 
-function compareByArrivalThenIndex(a: IndexedProcess, b: IndexedProcess): number {
-  return a.arrivalTime - b.arrivalTime || a.index - b.index
-}
-
-function simulateFcfs(processes: IndexedProcess[]): SimulationResponse {
-  const ordered = [...processes].sort(compareByArrivalThenIndex)
-  const timeline: TimelineBlock[] = []
-  const completionTimes = new Array<number>(processes.length).fill(0)
-  const firstStarts = new Array<number>(processes.length).fill(0)
-  let clock = 0
-
-  for (const p of ordered) {
-    if (clock < p.arrivalTime) {
-      timeline.push({ processId: null, start: clock, end: p.arrivalTime })
-      clock = p.arrivalTime
-    }
-    firstStarts[p.index] = clock
-    const end = clock + p.burstTime
-    timeline.push({ processId: p.processId, start: clock, end })
-    completionTimes[p.index] = end
-    clock = end
-  }
-
-  return buildResponse(processes, timeline, completionTimes, firstStarts)
-}
-
-function simulateNonPreemptive(
-  processes: IndexedProcess[],
-  compareCandidates: (a: IndexedProcess, b: IndexedProcess) => number,
-): SimulationResponse {
-  const remaining = new Set(processes.map((p) => p.index))
-  const timeline: TimelineBlock[] = []
-  const completionTimes = new Array<number>(processes.length).fill(0)
-  const firstStarts = new Array<number>(processes.length).fill(0)
-  let clock = 0
-
-  while (remaining.size > 0) {
-    const arrived = processes.filter((p) => remaining.has(p.index) && p.arrivalTime <= clock)
-    if (arrived.length === 0) {
-      const nextArrival = Math.min(
-        ...processes.filter((p) => remaining.has(p.index)).map((p) => p.arrivalTime),
-      )
-      timeline.push({ processId: null, start: clock, end: nextArrival })
-      clock = nextArrival
-      continue
-    }
-
-    arrived.sort((a, b) => compareCandidates(a, b) || compareByArrivalThenIndex(a, b))
-    const chosen = arrived[0]
-    firstStarts[chosen.index] = clock
-    const end = clock + chosen.burstTime
-    timeline.push({ processId: chosen.processId, start: clock, end })
-    completionTimes[chosen.index] = end
-    remaining.delete(chosen.index)
-    clock = end
-  }
-
-  return buildResponse(processes, timeline, completionTimes, firstStarts)
-}
-
-function simulatePreemptive(
+function buildPreemptiveTimeline(
   processes: IndexedProcess[],
   compareMetric: (a: IndexedProcess, b: IndexedProcess, remainingTime: number[]) => number,
-): SimulationResponse {
+): TimelineBlock[] {
   const remainingTime = processes.map((p) => p.burstTime)
-  const completionTimes = new Array<number>(processes.length).fill(0)
-  const firstStarts = new Array<number>(processes.length).fill(-1)
   const timeline: TimelineBlock[] = []
   let finishedCount = 0
   let clock = 0
@@ -164,10 +124,6 @@ function simulatePreemptive(
       current = best
     }
 
-    if (firstStarts[current.index] === -1) {
-      firstStarts[current.index] = clock
-    }
-
     const nextArrival = Math.min(...processes.filter((p) => p.arrivalTime > clock).map((p) => p.arrivalTime))
     const duration = Math.min(remainingTime[current.index], nextArrival - clock)
     timeline.push({ processId: current.processId, start: clock, end: clock + duration })
@@ -175,23 +131,20 @@ function simulatePreemptive(
     clock += duration
 
     if (remainingTime[current.index] === 0) {
-      completionTimes[current.index] = clock
       finishedCount += 1
       current = null
     }
   }
 
-  return buildResponse(processes, timeline, completionTimes, firstStarts)
+  return mergeTimeline(timeline)
 }
 
-function simulateRoundRobin(
+function buildRoundRobinTimeline(
   processes: IndexedProcess[],
   rawQuantum: number,
-): SimulationResponse {
+): TimelineBlock[] {
   const quantum = Math.max(1, Math.floor(rawQuantum))
   const remainingTime = processes.map((p) => p.burstTime)
-  const completionTimes = new Array<number>(processes.length).fill(0)
-  const firstStarts = new Array<number>(processes.length).fill(-1)
   const inQueue = new Array<boolean>(processes.length).fill(false)
   const readyQueue: number[] = []
   const timeline: TimelineBlock[] = []
@@ -233,13 +186,9 @@ function simulateRoundRobin(
     inQueue[idx] = false
     const p = processes[idx]
 
-    if (firstStarts[idx] === -1) {
-      firstStarts[idx] = clock
-    }
-
     let slice = Math.min(quantum, remainingTime[idx])
     if (readyQueue.length === 0) {
-      const nextArrival = Math.min(...processes.filter((p) => p.arrivalTime > clock).map((p) => p.arrivalTime))
+      const nextArrival = Math.min(...processes.filter((proc) => proc.arrivalTime > clock).map((proc) => proc.arrivalTime))
       // A lone process can run uninterrupted through the first quantum ending at or after an arrival.
       const nextBoundary = Math.ceil((nextArrival - clock) / quantum) * quantum
       slice = Math.min(nextBoundary, remainingTime[idx])
@@ -259,7 +208,6 @@ function simulateRoundRobin(
     clock = end
 
     if (remainingTime[idx] === 0) {
-      completionTimes[idx] = clock
       finishedCount += 1
     } else {
       readyQueue.push(idx)
@@ -267,28 +215,35 @@ function simulateRoundRobin(
     }
   }
 
-  return buildResponse(processes, timeline, completionTimes, firstStarts)
+  return mergeTimeline(timeline)
 }
 
-export function simulate(request: SimulationRequest): SimulationResponse {
-  const indexed: IndexedProcess[] = request.processes.map((p, index) => ({
-    ...p,
-    index,
-    processId: `P${index + 1}`,
-  }))
-
-  switch (request.algorithm) {
-    case 'fcfs':
-      return simulateFcfs(indexed)
-    case 'sjf':
-      return simulateNonPreemptive(indexed, (a, b) => a.burstTime - b.burstTime)
-    case 'priority':
-      return simulateNonPreemptive(indexed, (a, b) => a.priority - b.priority)
-    case 'srtf':
-      return simulatePreemptive(indexed, (a, b, rem) => rem[a.index] - rem[b.index])
-    case 'preemptive-priority':
-      return simulatePreemptive(indexed, (a, b) => a.priority - b.priority)
-    case 'rr':
-      return simulateRoundRobin(indexed, request.timeQuantum)
-  }
+const defaultAlgorithms: AlgorithmRegistry = {
+  fcfs: (request) => fcfsTimeline(request.processes),
+  sjf: (request) => sjfTimeline(request.processes),
+  priority: (request) => priorityTimeline(request.processes),
+  srtf: (request) =>
+    buildPreemptiveTimeline(
+      indexProcesses(request.processes),
+      (a, b, rem) => rem[a.index] - rem[b.index],
+    ),
+  'preemptive-priority': (request) =>
+    buildPreemptiveTimeline(
+      indexProcesses(request.processes),
+      (a, b) => a.priority - b.priority,
+    ),
+  rr: (request) =>
+    buildRoundRobinTimeline(
+      indexProcesses(request.processes),
+      request.algorithm === 'rr' ? request.timeQuantum : 1,
+    ),
 }
+
+export function createScheduler(
+  algorithms: Partial<AlgorithmRegistry> = {},
+): (request: SimulationRequest) => SimulationResponse {
+  const registry: AlgorithmRegistry = { ...defaultAlgorithms, ...algorithms }
+  return (request) => buildSimulationResponse(request.processes, registry[request.algorithm](request))
+}
+
+export const simulate = createScheduler()
