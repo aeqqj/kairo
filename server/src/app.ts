@@ -4,7 +4,7 @@ import { registerSavedRunRoutes } from './features/saved-runs/routes'
 import type { SavedRunStore } from './features/saved-runs/store'
 import { registerSimulationRoutes, type Scheduler } from './features/simulations/routes'
 import { InvalidSimulationRequest } from './features/simulations/schema'
-import { simulate, TimelineTooLarge } from './features/simulations/scheduler/simulate'
+import { simulate, TimelineTooLarge } from '../../shared/scheduler/simulate'
 
 interface AppOptions {
   scheduler?: Scheduler

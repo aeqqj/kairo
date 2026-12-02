@@ -3,24 +3,14 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { simulate } from '../../../server/src/features/simulations/scheduler/simulate'
-import type { SimulationRequest } from '../../../shared/contracts/simulation'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { simulate } from '../../../shared/scheduler/simulate'
+import type { SimulationRequest, SimulationResponse } from '../../../shared/contracts/simulation'
 import { SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
 import { AuthProvider, createStubAuthClient } from '../account/api'
 import { SignInPage } from '../account/SignInPage'
 import { SAMPLE_SAVED_RUNS } from '../history/api'
 import { SimulatorPage } from './SimulatorPage'
-
-const fetchSimulation = vi.fn(async (_url: string, init: RequestInit) => {
-  const request: SimulationRequest = JSON.parse(String(init.body))
-  return Response.json(simulate(request))
-})
-
-beforeEach(() => {
-  fetchSimulation.mockClear()
-  vi.stubGlobal('fetch', fetchSimulation)
-})
 
 afterEach(() => {
   cleanup()
@@ -37,13 +27,17 @@ function CompareProbe() {
   )
 }
 
-function renderSimulator(initialEntries: Array<string | { pathname: string; state?: unknown }> = ['/'], initialUser: { id: string; email: string } | null = null) {
+function renderSimulator(
+  initialEntries: Array<string | { pathname: string; state?: unknown }> = ['/'],
+  initialUser: { id: string; email: string } | null = null,
+  runSimulation?: (request: SimulationRequest, signal: AbortSignal) => Promise<SimulationResponse>,
+) {
   const client = createStubAuthClient()
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <AuthProvider client={client} initialUser={initialUser}>
         <Routes>
-          <Route path="/" element={<SimulatorPage />} />
+          <Route path="/" element={<SimulatorPage runSimulation={runSimulation} />} />
           <Route path="/compare" element={<CompareProbe />} />
           <Route
             path="/sign-in"
@@ -108,23 +102,36 @@ describe('SimulatorPage integration', () => {
     expect(screen.getByTestId('compare-probe')).toHaveTextContent('srtf:4')
   })
 
-  it('posts an FCFS run once and retries a failed request without losing the draft', async () => {
+  it('runs simulations locally without making a network request', async () => {
     const user = userEvent.setup()
-    fetchSimulation.mockRejectedValueOnce(new Error('Offline'))
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
     renderSimulator()
+
+    await user.click(screen.getByRole('button', { name: 'Run simulation' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('trace-panel')).toHaveAttribute('data-phase', 'running')
+    })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed simulation run without losing the draft', async () => {
+    const user = userEvent.setup()
+    const runSimulation = vi.fn(async (request: SimulationRequest) => simulate(request))
+    runSimulation.mockRejectedValueOnce(new Error('Offline'))
+    renderSimulator(['/'], null, runSimulation)
     await user.selectOptions(screen.getByLabelText('Algorithm'), 'fcfs')
     await user.click(screen.getByRole('button', { name: 'Run simulation' }))
     expect(await screen.findByText('The run could not start. Try again.')).toBeInTheDocument()
     expect(screen.getByLabelText('Algorithm')).toHaveValue('fcfs')
-    expect(fetchSimulation).toHaveBeenCalledTimes(1)
+    expect(runSimulation).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByRole('button', { name: 'Skip to end' })
     await user.click(screen.getByRole('button', { name: 'Skip to end' }))
     expect(await screen.findByTestId('avg-turnaround')).toHaveTextContent('5.75')
-    expect(fetchSimulation).toHaveBeenCalledTimes(2)
-    expect(fetchSimulation.mock.calls[1][0]).toBe('/api/simulations')
-    expect(JSON.parse(String(fetchSimulation.mock.calls[1][1].body))).toEqual({
+    expect(runSimulation).toHaveBeenCalledTimes(2)
+    expect(runSimulation.mock.calls[1][0]).toEqual({
       ...SRTF_FIXTURE.request,
       algorithm: 'fcfs',
     })
@@ -132,15 +139,15 @@ describe('SimulatorPage integration', () => {
 
   it('clears results on Reset even if a previous response arrives later', async () => {
     const user = userEvent.setup()
-    let finish: (response: Response) => void = () => undefined
-    fetchSimulation.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+    let finish: (response: SimulationResponse) => void = () => undefined
+    const runSimulation = vi.fn((_request: SimulationRequest, _signal: AbortSignal) => new Promise<SimulationResponse>((resolve) => {
       finish = resolve
     }))
-    renderSimulator()
+    renderSimulator(['/'], null, runSimulation)
     await user.click(screen.getByRole('button', { name: 'Run simulation' }))
     await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(fetchSimulation.mock.calls[0][1].signal?.aborted).toBe(true)
-    await act(async () => finish(Response.json(SRTF_FIXTURE.response)))
+    expect(runSimulation.mock.calls[0][1].aborted).toBe(true)
+    await act(async () => finish(SRTF_FIXTURE.response))
     expect(screen.getByTestId('trace-panel')).toHaveAttribute('data-phase', 'setup')
     expect(screen.queryByTestId('results-panel')).not.toBeInTheDocument()
   })
