@@ -48,7 +48,11 @@ export function ForgotPasswordPage({ onBackToSignIn, onOpenReset }: ForgotPasswo
       {sentTo ? (
         <div className="mt-5 space-y-4">
           <div className="border border-line bg-paper-selected p-4 text-[15px] text-ink">
-            Reset link prepared for <span className="font-bold">{sentTo}</span>.
+            {onOpenReset ? (
+              <>Reset link prepared for <span className="font-bold">{sentTo}</span>.</>
+            ) : (
+              <>If an account exists for <span className="font-bold">{sentTo}</span>, you’ll receive a reset link by email.</>
+            )}
           </div>
           <div className="flex flex-wrap gap-3 text-[15px]">
             <button

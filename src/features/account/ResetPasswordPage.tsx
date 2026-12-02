@@ -1,14 +1,17 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useAuth } from './api'
 import { PasswordField } from './components/PasswordField'
+import type { ResetPasswordInput } from './types'
 
 export interface ResetPasswordPageProps {
-  token?: string
+  recoverySession?: ResetPasswordInput['recoverySession']
+  missingLink?: boolean
+  onRequestLink?: () => void
   onSuccess?: () => void
   onCancel?: () => void
 }
 
-export function ResetPasswordPage({ token, onSuccess, onCancel }: ResetPasswordPageProps) {
+export function ResetPasswordPage({ recoverySession, missingLink, onRequestLink, onSuccess, onCancel }: ResetPasswordPageProps) {
   const id = useId()
   const { resetPassword, error, clearError } = useAuth()
   const [password, setPassword] = useState('')
@@ -35,7 +38,7 @@ export function ResetPasswordPage({ token, onSuccess, onCancel }: ResetPasswordP
 
     setIsSubmitting(true)
     try {
-      await resetPassword({ token, password })
+      await resetPassword({ recoverySession, password })
       setCompleted(true)
     } catch {
       // Error is stored in AuthProvider and displayed on the form.
@@ -63,6 +66,17 @@ export function ResetPasswordPage({ token, onSuccess, onCancel }: ResetPasswordP
             onClick={onSuccess}
           >
             Back to sign in
+          </button>
+        </div>
+      ) : missingLink ? (
+        <div className="mt-5 space-y-4">
+          <p>Open the password reset link from your email.</p>
+          <button
+            type="button"
+            className="h-11 w-full border border-ink bg-ink px-4 text-[15px] font-bold text-paper-field hover:opacity-85"
+            onClick={onRequestLink}
+          >
+            Request a reset link
           </button>
         </div>
       ) : (

@@ -26,14 +26,16 @@ export interface RequestResetInput {
 }
 
 export interface ResetPasswordInput {
-  token?: string
+  recoverySession?: { accessToken: string; refreshToken: string }
   password: string
 }
 
 export interface AuthClient {
   getSession(): Promise<AuthUser | null>
+  subscribeToSession?(listener: (user: AuthUser | null) => void): () => void
+  getAccessToken?(): Promise<string | null>
   signIn(credentials: SignInCredentials): Promise<AuthUser>
-  signUp(input: SignUpInput): Promise<AuthUser>
+  signUp(input: SignUpInput): Promise<AuthUser | null>
   signOut(): Promise<void>
   requestPasswordReset(input: RequestResetInput): Promise<void>
   resetPassword(input: ResetPasswordInput): Promise<void>

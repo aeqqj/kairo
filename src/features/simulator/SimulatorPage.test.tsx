@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { simulate } from '../../../server/src/features/simulations/scheduler/simulate'
 import type { SimulationRequest } from '../../../shared/contracts/simulation'
 import { SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
 import { AuthProvider, createStubAuthClient } from '../account/api'
@@ -11,7 +12,20 @@ import { SignInPage } from '../account/SignInPage'
 import { SAMPLE_SAVED_RUNS } from '../history/api'
 import { SimulatorPage } from './SimulatorPage'
 
-afterEach(cleanup)
+const fetchSimulation = vi.fn(async (_url: string, init: RequestInit) => {
+  const request: SimulationRequest = JSON.parse(String(init.body))
+  return Response.json(simulate(request))
+})
+
+beforeEach(() => {
+  fetchSimulation.mockClear()
+  vi.stubGlobal('fetch', fetchSimulation)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function CompareProbe() {
   const location = useLocation()
@@ -92,6 +106,43 @@ describe('SimulatorPage integration', () => {
     await user.click(screen.getByRole('button', { name: 'Compare' }))
 
     expect(screen.getByTestId('compare-probe')).toHaveTextContent('srtf:4')
+  })
+
+  it('posts an FCFS run once and retries a failed request without losing the draft', async () => {
+    const user = userEvent.setup()
+    fetchSimulation.mockRejectedValueOnce(new Error('Offline'))
+    renderSimulator()
+    await user.selectOptions(screen.getByLabelText('Algorithm'), 'fcfs')
+    await user.click(screen.getByRole('button', { name: 'Run simulation' }))
+    expect(await screen.findByText('The run could not start. Try again.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Algorithm')).toHaveValue('fcfs')
+    expect(fetchSimulation).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByRole('button', { name: 'Skip to end' })
+    await user.click(screen.getByRole('button', { name: 'Skip to end' }))
+    expect(await screen.findByTestId('avg-turnaround')).toHaveTextContent('5.75')
+    expect(fetchSimulation).toHaveBeenCalledTimes(2)
+    expect(fetchSimulation.mock.calls[1][0]).toBe('/api/simulations')
+    expect(JSON.parse(String(fetchSimulation.mock.calls[1][1].body))).toEqual({
+      ...SRTF_FIXTURE.request,
+      algorithm: 'fcfs',
+    })
+  })
+
+  it('clears results on Reset even if a previous response arrives later', async () => {
+    const user = userEvent.setup()
+    let finish: (response: Response) => void = () => undefined
+    fetchSimulation.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      finish = resolve
+    }))
+    renderSimulator()
+    await user.click(screen.getByRole('button', { name: 'Run simulation' }))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(fetchSimulation.mock.calls[0][1].signal?.aborted).toBe(true)
+    await act(async () => finish(Response.json(SRTF_FIXTURE.response)))
+    expect(screen.getByTestId('trace-panel')).toHaveAttribute('data-phase', 'setup')
+    expect(screen.queryByTestId('results-panel')).not.toBeInTheDocument()
   })
 
   it('redirects guests to /sign-in on Save run and saves directly when signed in', async () => {

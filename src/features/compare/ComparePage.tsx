@@ -7,7 +7,7 @@ import type {
   SimulationRequest,
   SimulationResponse,
 } from '../../../shared/contracts/simulation'
-import { runStubSimulation, type SimulationClient } from '../../shared/api/simulations'
+import { runSimulationRequest, type SimulationClient } from '../../shared/api/simulations'
 import { SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
 import { ComparisonPanel, isValidQuantum } from './components/ComparisonPanel'
 
@@ -51,7 +51,7 @@ function RouterCompareWrapper(props: ComparePageProps) {
   return (
     <ComparePageContent
       startingRequest={resolvedRequest}
-      runSimulation={props.runSimulation ?? runStubSimulation}
+      runSimulation={props.runSimulation ?? runSimulationRequest}
       useRouterLinks
     />
   )
@@ -67,7 +67,7 @@ export function ComparePage(props: ComparePageProps) {
   return (
     <ComparePageContent
       startingRequest={props.initialRequest ?? SRTF_FIXTURE.request}
-      runSimulation={props.runSimulation ?? runStubSimulation}
+      runSimulation={props.runSimulation ?? runSimulationRequest}
       useRouterLinks={false}
     />
   )
@@ -132,9 +132,14 @@ function ComparePageContent({
   )
 
   useEffect(() => {
-    executeSide('left', startingRequest.algorithm, initialLeftQuantum)
-    executeSide('right', initialRightAlgorithm, '2')
-    // Run initial comparison once for the starting workload.
+    let mounted = true
+    // Skip the initial requests if React cleans up this effect before it settles.
+    queueMicrotask(() => {
+      if (!mounted) return
+      executeSide('left', startingRequest.algorithm, initialLeftQuantum)
+      executeSide('right', initialRightAlgorithm, '2')
+    })
+    return () => { mounted = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

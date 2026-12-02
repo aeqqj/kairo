@@ -1,5 +1,7 @@
 import {
   SNAPSHOT_VERSION,
+  type ListSavedRunsResponse,
+  type SaveRunRequest,
   type SavedRunSnapshot,
   type SavedRunSummary,
 } from '../../../shared/contracts/saved-run'
@@ -10,6 +12,37 @@ export interface SavedRunsClient {
   get(runId: string): Promise<SavedRunSnapshot>
   save(request: SimulationRequest, idempotencyKey?: string): Promise<SavedRunSnapshot>
   delete(runId: string): Promise<void>
+}
+
+export function createSavedRunsHttpClient(getAccessToken: () => Promise<string | null>): SavedRunsClient {
+  async function request<T>(path = '', options: RequestInit = {}): Promise<T> {
+    const token = await getAccessToken()
+    if (!token) throw new Error('Sign in to access saved runs.')
+    const headers = new Headers(options.headers)
+    headers.set('Authorization', `Bearer ${token}`)
+    const response = await fetch(`/api/runs${path}`, { ...options, headers })
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { message?: string; errors?: Array<{ message?: string }> } | null
+      throw new Error(body?.message ?? body?.errors?.[0]?.message ?? 'The saved-run request failed. Try again.')
+    }
+    return response.status === 204 ? undefined as T : response.json()
+  }
+
+  return {
+    async list() {
+      return (await request<ListSavedRunsResponse>()).runs
+    },
+    get: (runId) => request<SavedRunSnapshot>(`/${encodeURIComponent(runId)}`),
+    save(workload: SaveRunRequest, key) {
+      if (!key) throw new Error('The save is missing its retry key.')
+      return request<SavedRunSnapshot>('', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body: JSON.stringify(workload),
+      })
+    },
+    delete: (runId) => request<void>(`/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  }
 }
 
 export const ALGORITHM_LABELS: Record<Algorithm, string> = {

@@ -19,9 +19,7 @@ export interface SavedRunSummary {
   averages: SimulationResponse['averages']
 }
 
-export interface SaveRunRequest {
-  request: SimulationRequest
-}
+export type SaveRunRequest = SimulationRequest
 
 export type SaveRunResponse = SavedRunSnapshot
 

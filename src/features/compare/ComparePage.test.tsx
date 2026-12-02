@@ -2,14 +2,26 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { simulate } from '../../../server/src/features/simulations/scheduler/simulate'
 import type { SimulationRequest } from '../../../shared/contracts/simulation'
-import { runStubSimulation, type SimulationClient } from '../../shared/api/simulations'
+import type { SimulationClient } from '../../shared/api/simulations'
 import { FCFS_FIXTURE, SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
 import { ComparePage } from './ComparePage'
 
-afterEach(cleanup)
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => {
+    const request: SimulationRequest = JSON.parse(String(init.body))
+    return Response.json(simulate(request))
+  }))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 if (!window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
@@ -66,9 +78,13 @@ describe('ComparePage', () => {
 
   it('only invokes runSimulation for the changed side and preserves the other side', async () => {
     const user = userEvent.setup()
-    const spyClient: SimulationClient = vi.fn((req) => runStubSimulation(req))
+    const spyClient: SimulationClient = vi.fn(async (req) => simulate(req))
 
-    render(<ComparePage initialRequest={SRTF_FIXTURE.request} runSimulation={spyClient} />)
+    render(
+      <StrictMode>
+        <ComparePage initialRequest={SRTF_FIXTURE.request} runSimulation={spyClient} />
+      </StrictMode>,
+    )
 
     await waitFor(() => {
       expect(spyClient).toHaveBeenCalledTimes(2)
