@@ -4,8 +4,9 @@ The repository currently has a Vite and React starter. The [project spec](projec
 
 ```mermaid
 flowchart LR
-    Browser[React pages] -->|Simulation and saved runs| API[Fastify API]
-    API -->|Validated workload| Scheduler[TypeScript scheduler]
+    Browser[React pages] -->|Local simulation| Scheduler[Shared TypeScript scheduler]
+    Browser -->|Saved runs| API[Fastify API]
+    API -->|Validated workload| Scheduler
     API -->|Verify saved-run sessions| Auth[Auth provider]
     API -->|Read and write snapshots| Store[(PostgreSQL)]
 ```
@@ -14,8 +15,8 @@ flowchart LR
 
 | Part | Owns | Start with |
 | --- | --- | --- |
-| React pages | Editable inputs, navigation, playback controls, and rendering. Use the shared manual theme and header. | Render the [FCFS and SRTF fixtures](https://github.com/fishn05/kairo/issues/49) with stub callbacks. |
-| Fastify API | Validate the request, call the scheduler, map field errors, and verify the session for saved runs. | Inject a stub scheduler that returns a known run. [Simulation API issue](https://github.com/fishn05/kairo/issues/62) |
+| React pages | Editable inputs, navigation, playback controls, local simulation execution, and rendering. Use the shared manual theme and header. | Render the [FCFS and SRTF fixtures](https://github.com/fishn05/kairo/issues/49) with stub callbacks. |
+| Fastify API | Validate requests, run the shared scheduler for saved-run snapshots (and `POST /api/simulations`), map field errors, and verify the session for saved runs. | Inject a stub scheduler that returns a known run. [Simulation API issue](https://github.com/fishn05/kairo/issues/62) |
 | Scheduler | Assign process IDs P1–P10 in input order, dispatch the selected algorithm, record Idle intervals, and compute metrics. Keep the functions independent of React, Fastify, and storage. | Pass a workload to an algorithm and compare its timeline with the [expected examples](https://github.com/fishn05/kairo/issues/55). |
 | Session and storage | Turn the verified session into an owner ID. Save and retrieve versioned snapshots scoped to that owner. | Use two stub identities and an in-memory store for the first route tests. [Saved-run API issue](https://github.com/fishn05/kairo/issues/63) |
 
@@ -86,11 +87,7 @@ server/src/
 └── features/
     ├── simulations/
     │   ├── routes.ts
-    │   ├── schema.ts
-    │   └── scheduler/
-    │       ├── simulate.ts
-    │       ├── metrics.ts
-    │       └── algorithms/
+    │   └── schema.ts
     ├── saved-runs/
     │   ├── routes.ts
     │   └── store.ts
@@ -98,24 +95,27 @@ server/src/
         └── session.ts
 ```
 
-The simulation routes validate workloads and pass them to the pure scheduler. Saved-run routes use the verified session for ownership checks and the store for persistence.
+The simulation routes validate workloads and pass them to the shared scheduler. Saved-run routes use the verified session for ownership checks and the store for persistence.
 
-### Browser and server types
+### Shared browser and server code
 
 ```text
-shared/contracts/
-├── simulation.ts
-└── saved-run.ts
+shared/
+├── contracts/
+│   ├── simulation.ts
+│   └── saved-run.ts
+└── scheduler/
+    └── simulate.ts
 ```
 
-Use these files for request and response types both sides import, such as `SimulationRequest`, `SimulationResponse`, and `SavedRunSnapshot`. Keep runtime validation with the server routes.
+Use `shared/contracts/` for request and response types both sides import, such as `SimulationRequest`, `SimulationResponse`, and `SavedRunSnapshot`. Keep `shared/scheduler/simulate.ts` pure so both the browser (for unsaved simulations) and the server (for `POST /api/runs` snapshots and `POST /api/simulations`) run the same scheduler. Keep runtime request validation with the server routes.
 
 ## Simulation flow
 
-1. The Workload editor holds a draft with the user's entered values. Run checks the draft, records a copy of the submitted workload, and sends `POST /api/simulations` with `algorithm`, `processes`, and `timeQuantum` for Round Robin. Process inputs are numeric `arrivalTime`, `burstTime`, and `priority`.
-2. Fastify validates the request before calling the scheduler. Invalid fields return `400` with `errors` entries containing `path` and `message`. For example, `processes[1].burstTime` maps to P2 Burst. The UI keeps the draft available for correction or retry. Reset clears the current run and discards any late response from that request.
+1. The Workload editor holds a draft with the user's entered values. Run validates the draft, records a copy of the submitted workload, and executes the shared scheduler locally in the browser (`runLocalSimulation`) with `algorithm`, `processes`, and `timeQuantum` for Round Robin. Process inputs are numeric `arrivalTime`, `burstTime`, and `priority`.
+2. Invalid inputs map to field-level errors (`path` and `message`, e.g. `processes[1].burstTime` for P2 Burst). The UI keeps the draft available for correction or retry. Reset clears the current run and discards any late response from an in-flight run.
 3. The scheduler returns `timeline`, `results`, and `averages`. Timeline blocks use `processId`, `start`, and `end`, with `processId: null` for Idle. The chart, results table, average cards, explanation prompt, and exports all use the same response. Show averages to two decimal places.
-4. Compare starts from the workload and algorithm that produced the completed run. Each side requests its own result for that workload and both charts use the same time scale. Learn can render its fixed worked examples directly from fixtures. [Compare](https://github.com/fishn05/kairo/issues/56) · [Learn](https://github.com/fishn05/kairo/issues/55)
+4. Compare starts from the workload and algorithm that produced the completed run. Each side runs the shared scheduler locally for that workload and both charts use the same time scale. Learn can render its fixed worked examples directly from fixtures. [Compare](https://github.com/fishn05/kairo/issues/56) · [Learn](https://github.com/fishn05/kairo/issues/55)
 
 ### Trace and playback
 
@@ -134,7 +134,7 @@ Guests can simulate. Sign-in resumes the action that opened it, such as saving t
 | `GET /api/runs/:runId` | Open an owned snapshot. |
 | `DELETE /api/runs/:runId` | Delete an owned run after confirmation in the UI. |
 
-The server gets the owner ID from the verified session. Store that ID with `runId`, `createdAt`, `snapshotVersion`, and the original `request` and `response`. PostgreSQL stores the request and response as `jsonb`. When a user opens a saved run from History, render the results from the stored response. [Saved-run routes and status codes](https://github.com/fishn05/kairo/issues/63)
+The server gets the owner ID from the verified session. Store that ID with `runId`, `createdAt`, `snapshotVersion`, and the original `request` and `response`. PostgreSQL stores the request and response as `jsonb`. On the frontend, `createSavedRunsHttpClient` caches `list` and `get` responses in memory (updating on `save`, evicting on `delete`, and clearing on sign-out or account change) so revisiting History or reopening a run avoids redundant requests. When a user opens a saved run from History, render the results from the stored response. [Saved-run routes and status codes](https://github.com/fishn05/kairo/issues/63)
 
 ## Development and deployment
 
