@@ -12,12 +12,28 @@ export interface SavedRunsClient {
   get(runId: string): Promise<SavedRunSnapshot>
   save(request: SimulationRequest, idempotencyKey?: string): Promise<SavedRunSnapshot>
   delete(runId: string): Promise<void>
+  clearCache?(): void
 }
 
 export function createSavedRunsHttpClient(getAccessToken: () => Promise<string | null>): SavedRunsClient {
+  let cachedList: SavedRunSummary[] | null = null
+  let inFlightList: Promise<SavedRunSummary[]> | null = null
+  const snapshotCache = new Map<string, SavedRunSnapshot>()
+  const inFlightGets = new Map<string, Promise<SavedRunSnapshot>>()
+
+  function clearCache() {
+    cachedList = null
+    inFlightList = null
+    snapshotCache.clear()
+    inFlightGets.clear()
+  }
+
   async function request<T>(path = '', options: RequestInit = {}): Promise<T> {
     const token = await getAccessToken()
-    if (!token) throw new Error('Sign in to access saved runs.')
+    if (!token) {
+      clearCache()
+      throw new Error('Sign in to access saved runs.')
+    }
     const headers = new Headers(options.headers)
     headers.set('Authorization', `Bearer ${token}`)
     const response = await fetch(`/api/runs${path}`, { ...options, headers })
@@ -30,18 +46,58 @@ export function createSavedRunsHttpClient(getAccessToken: () => Promise<string |
 
   return {
     async list() {
-      return (await request<ListSavedRunsResponse>()).runs
+      if (cachedList !== null) return cachedList
+      if (inFlightList) return inFlightList
+      inFlightList = request<ListSavedRunsResponse>()
+        .then((res) => {
+          cachedList = res.runs
+          return cachedList
+        })
+        .finally(() => {
+          inFlightList = null
+        })
+      return inFlightList
     },
-    get: (runId) => request<SavedRunSnapshot>(`/${encodeURIComponent(runId)}`),
-    save(workload: SaveRunRequest, key) {
+    async get(runId) {
+      const cached = snapshotCache.get(runId)
+      if (cached) return cached
+      const inFlight = inFlightGets.get(runId)
+      if (inFlight) return inFlight
+      const promise = request<SavedRunSnapshot>(`/${encodeURIComponent(runId)}`)
+        .then((snapshot) => {
+          snapshotCache.set(runId, snapshot)
+          return snapshot
+        })
+        .finally(() => {
+          inFlightGets.delete(runId)
+        })
+      inFlightGets.set(runId, promise)
+      return promise
+    },
+    async save(workload: SaveRunRequest, key) {
       if (!key) throw new Error('The save is missing its retry key.')
-      return request<SavedRunSnapshot>('', {
+      const snapshot = await request<SavedRunSnapshot>('', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
         body: JSON.stringify(workload),
       })
+      snapshotCache.set(snapshot.runId, snapshot)
+      if (cachedList !== null) {
+        cachedList = [
+          toSavedRunSummary(snapshot),
+          ...cachedList.filter((item) => item.runId !== snapshot.runId),
+        ]
+      }
+      return snapshot
     },
-    delete: (runId) => request<void>(`/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+    async delete(runId) {
+      await request<void>(`/${encodeURIComponent(runId)}`, { method: 'DELETE' })
+      snapshotCache.delete(runId)
+      if (cachedList !== null) {
+        cachedList = cachedList.filter((item) => item.runId !== runId)
+      }
+    },
+    clearCache,
   }
 }
 

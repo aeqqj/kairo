@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom'
 import type { SavedRunSnapshot } from '../../../shared/contracts/saved-run'
 import type { SimulationRequest, SimulationResponse } from '../../../shared/contracts/simulation'
-import { runSimulationRequest } from '../../shared/api/simulations'
+import { runLocalSimulation } from '../../shared/api/simulations'
 import { useAuth } from '../account/api'
 import { defaultSavedRunsClient, type SavedRunsClient } from '../history/api'
 import { ExportControls } from './components/ExportControls'
@@ -52,7 +52,7 @@ function requestToDraft(request: SimulationRequest): WorkloadDraft {
 type SimulatorDependencies = Required<SimulatorPageProps>
 
 export function SimulatorPage({
-  runSimulation = runSimulationRequest,
+  runSimulation = runLocalSimulation,
   savedRunsClient = defaultSavedRunsClient,
 }: SimulatorPageProps) {
   const inRouter = useInRouterContext()

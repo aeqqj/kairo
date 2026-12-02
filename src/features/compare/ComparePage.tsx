@@ -7,7 +7,7 @@ import type {
   SimulationRequest,
   SimulationResponse,
 } from '../../../shared/contracts/simulation'
-import { runSimulationRequest, type SimulationClient } from '../../shared/api/simulations'
+import { runLocalSimulation, type SimulationClient } from '../../shared/api/simulations'
 import { SRTF_FIXTURE } from '../../shared/fixtures/simulation-fixtures'
 import { ComparisonPanel, isValidQuantum } from './components/ComparisonPanel'
 
@@ -51,7 +51,7 @@ function RouterCompareWrapper(props: ComparePageProps) {
   return (
     <ComparePageContent
       startingRequest={resolvedRequest}
-      runSimulation={props.runSimulation ?? runSimulationRequest}
+      runSimulation={props.runSimulation ?? runLocalSimulation}
       useRouterLinks
     />
   )
@@ -67,7 +67,7 @@ export function ComparePage(props: ComparePageProps) {
   return (
     <ComparePageContent
       startingRequest={props.initialRequest ?? SRTF_FIXTURE.request}
-      runSimulation={props.runSimulation ?? runSimulationRequest}
+      runSimulation={props.runSimulation ?? runLocalSimulation}
       useRouterLinks={false}
     />
   )

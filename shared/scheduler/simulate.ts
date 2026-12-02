@@ -4,7 +4,7 @@ import type {
   SimulationRequest,
   SimulationResponse,
   TimelineBlock,
-} from '../../../../../shared/contracts/simulation'
+} from '../contracts/simulation'
 
 const MAX_TIMELINE_BLOCKS = 10_000
 

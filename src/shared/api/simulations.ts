@@ -1,10 +1,30 @@
 import type { SimulationFieldError, SimulationRequest, SimulationResponse } from '../../../shared/contracts/simulation'
+import { simulate, TimelineTooLarge } from '../../../shared/scheduler/simulate'
 
 export type SimulationClient = (request: SimulationRequest, signal?: AbortSignal) => Promise<SimulationResponse>
 
 class SimulationRequestError extends Error {
   constructor(message: string, readonly errors: SimulationFieldError[] = []) {
     super(message)
+  }
+}
+
+export const runLocalSimulation: SimulationClient = async (request, signal) => {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  try {
+    return simulate(request)
+  } catch (error) {
+    if (error instanceof TimelineTooLarge) {
+      throw new SimulationRequestError('This run produces too many timeline blocks. Increase the time quantum or reduce burst times.', [
+        {
+          path: 'timeQuantum',
+          message: 'This run produces too many timeline blocks. Increase the time quantum or reduce burst times.',
+        },
+      ])
+    }
+    throw error
   }
 }
 

@@ -45,7 +45,6 @@ describe('account actions with the saved-run API client', () => {
     const user = userEvent.setup()
     const saveAttempts: Array<{ key: string | null; request: unknown }> = []
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
-      if (path === '/api/simulations') return Response.json(SRTF_FIXTURE.response)
       expect(path).toBe('/api/runs')
       expect(init.method).toBe('POST')
       const headers = new Headers(init.headers)

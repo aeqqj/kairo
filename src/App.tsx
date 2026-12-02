@@ -56,12 +56,20 @@ function AppRoutes({ savedRunsClient, requireRecoveryLink }: { savedRunsClient: 
     ? { accessToken, refreshToken }
     : undefined
   const prevPathRef = useRef<string | null>(null)
+  const prevUserIdRef = useRef<string | undefined>(user?.id)
 
   const hasPrevious = prevPathRef.current !== null && prevPathRef.current !== location.pathname
 
   useEffect(() => {
     prevPathRef.current = location.pathname
   }, [location.pathname])
+
+  useEffect(() => {
+    if (prevUserIdRef.current !== user?.id) {
+      prevUserIdRef.current = user?.id
+      savedRunsClient.clearCache?.()
+    }
+  }, [user?.id, savedRunsClient])
 
   function resumeAfterSignIn(action: PendingResumeAction | null) {
     if (action?.onResume) return
