@@ -1,6 +1,6 @@
 # kairo architecture
 
-The repository currently has a Vite and React starter. The [project spec](project-spec.md) and [GitHub issues](https://github.com/aeqqj/kairo/issues) describe the implementation below.
+The repository currently has a Vite and React starter. The [project spec](project-spec.md) and [GitHub issues](https://github.com/fishn05/kairo/issues) describe the implementation below.
 
 ```mermaid
 flowchart LR
@@ -15,10 +15,10 @@ flowchart LR
 
 | Part | Owns | Start with |
 | --- | --- | --- |
-| React pages | Editable inputs, navigation, playback controls, local simulation execution, and rendering. Use the shared manual theme and header. | Render the [FCFS and SRTF fixtures](https://github.com/aeqqj/kairo/issues/49) with stub callbacks. |
-| Fastify API | Validate requests, run the shared scheduler for saved-run snapshots (and `POST /api/simulations`), map field errors, and verify the session for saved runs. | Inject a stub scheduler that returns a known run. [Simulation API issue](https://github.com/aeqqj/kairo/issues/62) |
-| Scheduler | Assign process IDs P1–P10 in input order, dispatch the selected algorithm, record Idle intervals, and compute metrics. Keep the functions independent of React, Fastify, and storage. | Pass a workload to an algorithm and compare its timeline with the [expected examples](https://github.com/aeqqj/kairo/issues/55). |
-| Session and storage | Turn the verified session into an owner ID. Save and retrieve versioned snapshots scoped to that owner. | Use two stub identities and an in-memory store for the first route tests. [Saved-run API issue](https://github.com/aeqqj/kairo/issues/63) |
+| React pages | Editable inputs, navigation, playback controls, local simulation execution, and rendering. Use the shared manual theme and header. | Render the [FCFS and SRTF fixtures](https://github.com/fishn05/kairo/issues/49) with stub callbacks. |
+| Fastify API | Validate requests, run the shared scheduler for saved-run snapshots (and `POST /api/simulations`), map field errors, and verify the session for saved runs. | Inject a stub scheduler that returns a known run. [Simulation API issue](https://github.com/fishn05/kairo/issues/62) |
+| Scheduler | Assign process IDs P1–P10 in input order, dispatch the selected algorithm, record Idle intervals, and compute metrics. Keep the functions independent of React, Fastify, and storage. | Pass a workload to an algorithm and compare its timeline with the [expected examples](https://github.com/fishn05/kairo/issues/55). |
+| Session and storage | Turn the verified session into an owner ID. Save and retrieve versioned snapshots scoped to that owner. | Use two stub identities and an in-memory store for the first route tests. [Saved-run API issue](https://github.com/fishn05/kairo/issues/63) |
 
 ## Feature-based code layout
 
@@ -115,17 +115,17 @@ Use `shared/contracts/` for request and response types both sides import, such a
 1. The Workload editor holds a draft with the user's entered values. Run validates the draft, records a copy of the submitted workload, and executes the shared scheduler locally in the browser (`runLocalSimulation`) with `algorithm`, `processes`, and `timeQuantum` for Round Robin. Process inputs are numeric `arrivalTime`, `burstTime`, and `priority`.
 2. Invalid inputs map to field-level errors (`path` and `message`, e.g. `processes[1].burstTime` for P2 Burst). The UI keeps the draft available for correction or retry. Reset clears the current run and discards any late response from an in-flight run.
 3. The scheduler returns `timeline`, `results`, and `averages`. Timeline blocks use `processId`, `start`, and `end`, with `processId: null` for Idle. The chart, results table, average cards, explanation prompt, and exports all use the same response. Show averages to two decimal places.
-4. Compare starts from the workload and algorithm that produced the completed run. Each side runs the shared scheduler locally for that workload and both charts use the same time scale. Learn can render its fixed worked examples directly from fixtures. [Compare](https://github.com/aeqqj/kairo/issues/56) · [Learn](https://github.com/aeqqj/kairo/issues/55)
+4. Compare starts from the workload and algorithm that produced the completed run. Each side runs the shared scheduler locally for that workload and both charts use the same time scale. Learn can render its fixed worked examples directly from fixtures. [Compare](https://github.com/fishn05/kairo/issues/56) · [Learn](https://github.com/fishn05/kairo/issues/55)
 
 ### Trace and playback
 
-Compact and Expanded draw the same timeline. Playback owns the selected time and supplies the playhead and scheduling status. During playback the right column shows On CPU, Ready queue, and Next arrival. At completion, the queue panels disappear, the trace fills its chart area, and Workload is available again. [Playback contract and sample](https://github.com/aeqqj/kairo/issues/57)
+Compact and Expanded draw the same timeline. Playback owns the selected time and supplies the playhead and scheduling status. During playback the right column shows On CPU, Ready queue, and Next arrival. At completion, the queue panels disappear, the trace fills its chart area, and Workload is available again. [Playback contract and sample](https://github.com/fishn05/kairo/issues/57)
 
 Use the scheduler's event ordering for the ready queue. In Round Robin, an arrival exactly at a quantum boundary joins before the expired process goes back into the queue. The playback fixture gives the UI shape for a single time. Coordinate any event data added to the simulation response with the scheduler and API work.
 
 ## Accounts and saved runs
 
-Guests can simulate. Sign-in resumes the action that opened it, such as saving the completed run or opening History. Use the completed run's original request for Save run, even if the user has since edited the draft. [Authentication and live wiring](https://github.com/aeqqj/kairo/issues/65)
+Guests can simulate. Sign-in resumes the action that opened it, such as saving the completed run or opening History. Use the completed run's original request for Save run, even if the user has since edited the draft. [Authentication and live wiring](https://github.com/fishn05/kairo/issues/65)
 
 | Route | Purpose |
 | --- | --- |
@@ -134,10 +134,10 @@ Guests can simulate. Sign-in resumes the action that opened it, such as saving t
 | `GET /api/runs/:runId` | Open an owned snapshot. |
 | `DELETE /api/runs/:runId` | Delete an owned run after confirmation in the UI. |
 
-The server gets the owner ID from the verified session. Store that ID with `runId`, `createdAt`, `snapshotVersion`, and the original `request` and `response`. PostgreSQL stores the request and response as `jsonb`. On the frontend, `createSavedRunsHttpClient` caches `list` and `get` responses in memory (updating on `save`, evicting on `delete`, and clearing on sign-out or account change) so revisiting History or reopening a run avoids redundant requests. When a user opens a saved run from History, render the results from the stored response. [Saved-run routes and status codes](https://github.com/aeqqj/kairo/issues/63)
+The server gets the owner ID from the verified session. Store that ID with `runId`, `createdAt`, `snapshotVersion`, and the original `request` and `response`. PostgreSQL stores the request and response as `jsonb`. On the frontend, `createSavedRunsHttpClient` caches `list` and `get` responses in memory (updating on `save`, evicting on `delete`, and clearing on sign-out or account change) so revisiting History or reopening a run avoids redundant requests. When a user opens a saved run from History, render the results from the stored response. [Saved-run routes and status codes](https://github.com/fishn05/kairo/issues/63)
 
 ## Development and deployment
 
-Run `npm run dev` for Vite. Once Fastify is wired up, proxy `/api` requests to it in development. Serve the built frontend and API under the same origin in production. The team will choose an auth provider and PostgreSQL hosting. [Release and deployment issue](https://github.com/aeqqj/kairo/issues/64)
+Run `npm run dev` for Vite. Once Fastify is wired up, proxy `/api` requests to it in development. Serve the built frontend and API under the same origin in production. The team will choose an auth provider and PostgreSQL hosting. [Release and deployment issue](https://github.com/fishn05/kairo/issues/64)
 
 Review UI work with fixtures, algorithm work with deterministic inputs, and API work with stub dependencies. For the live check, run FCFS from the browser and verify that the chart and results match the API response. When accounts are wired, save and reopen a run, then verify that a second identity cannot access it. Run `npm run build` after code changes. [Branch, commit, and PR workflow](workflow.md)
